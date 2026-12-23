@@ -1,0 +1,68 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": {
+    "rootDirectory": "/var/lib/registry",
+    "commit": true,
+    "dedupe": true,
+    "gc": true,
+    "gcDelay": "30m",
+    "gcInterval": "1h",
+    "retention": {
+      "delay": "24h",
+      "policies": [
+        {
+          "repositories": ["**"],
+          "deleteUntagged": true,
+          "keepTags": [
+            {
+              "patterns": [".*"],
+              "mostRecentlyPulledCount": 6,
+              "mostRecentlyPushedCount": 2
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "http": {
+    "address": "0.0.0.0",
+    "port": "15000",
+    "compat": ["docker2s2"],
+    "accessControl": {
+      "repositories": {
+        "**": { "anonymousPolicy": ["read"] }
+      }
+    }
+  },
+  "log": { "level": "info" },
+  "extensions": {
+    "sync": {
+      "enable": true,
+      "registries": [
+        {
+          "urls": ["https://registry-1.docker.io"],
+          "onDemand": true,
+          "stream": true,
+          "maxConcurrentStreams": 16,
+          "tlsVerify": true,
+          "syncTimeout": "30m",
+          "manifestCheckInterval": "10m",
+          "manifestCheckTimeout": "10s",
+          "content": [{ "prefix": "**" }]
+        },
+        {
+          "urls": ["https://ghcr.io"],
+          "onDemand": true,
+          "stream": true,
+          "maxConcurrentStreams": 16,
+          "tlsVerify": true,
+          "syncTimeout": "30m",
+          "manifestCheckInterval": "10m",
+          "manifestCheckTimeout": "10s",
+          "content": [{ "prefix": "**", "destination": "/ghcr" }]
+        }
+      ]
+    },
+    "metrics": { "enable": true, "prometheus": { "path": "/metrics" } }
+  }
+}

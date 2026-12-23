@@ -1,0 +1,93 @@
+# dev-accel 自部署版 · 全栈服务（nginx 边缘 + GitHub 代理 + Docker 镜像缓存）
+# 用法：复制 .env.example 为 .env 并填写后，在项目根目录执行：
+#   docker compose --env-file .env up -d
+# 或直接运行 scripts/deploy.sh（一键完成渲染配置、生成凭据、启动、冒烟）。
+#
+# 红线：
+#  - gh-proxy 与 zot 端口必须保持 127.0.0.1 前缀，绝不发布公网；
+#  - nginx 是唯一对外端口（80/443）；
+#  - /v2/ 边缘层只读（push 一律 405），zot 侧 anonymousPolicy read 双重保证。
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: dev-accel-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./htpasswd:/etc/nginx/htpasswd:ro
+    tmpfs:
+      - /var/cache/nginx:size=64m
+      - /run:size=8m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gh-proxy:
+    image: python:3.12-alpine
+    container_name: dev-accel-ghproxy
+    restart: unless-stopped
+    command: ["python", "/app/app.py"]
+    read_only: true
+    user: "65534:65534"
+    environment:
+      PORT: "8080"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./proxy/app.py:/app/app.py:ro
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # 不发布端口：nginx 经 compose 内网访问 gh-proxy:8080
+    mem_limit: 160m
+    memswap_limit: 160m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  zot:
+    image: ghcr.io/project-zot/zot-linux-amd64:v2.1.24-nonroot@sha256:5c28eb570d00ed949e740bc4cfde4ee596e65f88322c8027d115fdc8179a0635
+    container_name: dev-accel-zot
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    volumes:
+      - ./registry/zot/config.json:/etc/zot/config.json:ro
+      - ./data/zot:/var/lib/registry
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,152 @@
+# dev-accel 自部署版 nginx 边缘配置（模板）
+# 由 scripts/deploy.sh 渲染为 nginx/conf.d/dev-accel.conf：
+#   sed 替换 DOMAIN / HTPASSWD_FILE / TLS_CERT / TLS_KEY 占位符；
+#   白名单 IP 由 deploy.sh 写入 nginx/conf.d/allow-ips.inc（include 引入，可为空）。
+
+limit_req_zone $binary_remote_addr zone=accel_gh:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=accel_v2:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=accel_conn:10m;
+
+# 日志分类：限流 / 上游 429 / 上游 5xx / 上游不可达
+map "$status:$upstream_status:$upstream_addr" $gw_class {
+    default                "-";
+    "~^503:429:"           "upstream_429";
+    "~^503:5\d\d:"         "upstream_5xx";
+    "~^503::"              "rate_limited";
+}
+
+log_format dev_accel '$remote_addr - $remote_user [$time_local] "$request_method $uri" '
+                     'status=$status bs=$body_bytes_sent rt=$request_time '
+                     'urt=$upstream_response_time us=$upstream_status';
+log_format dev_accel_v2 '$remote_addr - $remote_user [$time_local] "$request_method $uri" '
+                        'status=$status cls=$gw_class bs=$body_bytes_sent rt=$request_time '
+                        'urt=$upstream_response_time us=$upstream_status';
+
+upstream dev_accel_ghp { server gh-proxy:8080; keepalive 8; }
+upstream dev_accel_zot { server zot:15000; keepalive 16; }
+
+# ---------- HTTP：ACME + 跳转 ----------
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        default_type "text/plain";
+        root /var/www/letsencrypt;
+        try_files $uri =404;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ---------- HTTPS ----------
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+    server_tokens off;
+
+    ssl_certificate     ${TLS_CERT};
+    ssl_certificate_key ${TLS_KEY};
+
+    access_log /var/log/nginx/dev-accel-gh.log dev_accel;
+    error_log  /var/log/nginx/dev-accel.err warn;
+
+    limit_req_status  503;
+    limit_conn_status 503;
+    limit_rate 0;
+    gzip off;
+    client_max_body_size 8m;
+
+    location = /__health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        try_files $uri =404;
+    }
+
+    # Docker 镜像缓存（registry-mirrors 透明拉取 + 显式拉取共用）
+    # ACL：satisfy any —— 白名单 IP 免 Basic，其余来源 Basic；
+    # 边缘层只读（GET/HEAD/OPTIONS），Zot 侧 anonymousPolicy read，双重保证不可 push；
+    # 上游 429/502/504 归一为 503（原因入 X-Gateway-Reason 与 cls= 日志），不给客户端 429。
+    location ^~ /v2/ {
+        satisfy any;
+        include allow-ips.inc;
+        deny all;
+        auth_basic "dev-accel";
+        auth_basic_user_file ${HTPASSWD_FILE};
+
+        if ($request_method !~ ^(GET|HEAD|OPTIONS)$) { return 405; }
+
+        limit_req zone=accel_v2 burst=150 nodelay;
+        limit_conn accel_conn 32;
+
+        access_log /var/log/nginx/dev-accel-v2.log dev_accel_v2;
+
+        proxy_intercept_errors on;
+        error_page 429 =503 @accel_upstream_429;
+        error_page 502 504 =503 @accel_upstream_5xx;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Authorization "";    # nginx 已消费 Basic；不向 Zot 注入凭据
+        proxy_set_header Cookie "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_max_temp_file_size 0;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_pass http://dev_accel_zot;
+    }
+
+    location @accel_upstream_429 {
+        default_type text/plain;
+        add_header X-Gateway-Reason upstream_429 always;
+        add_header X-Upstream-Status 429 always;
+        add_header Retry-After 120 always;
+        return 503 "[gateway:upstream-429] docker hub rate limited, retry later\n";
+    }
+    location @accel_upstream_5xx {
+        default_type text/plain;
+        add_header X-Gateway-Reason upstream_5xx always;
+        return 503 "[gateway:upstream-5xx] registry upstream unavailable\n";
+    }
+
+    # GitHub 加速（流式代理）
+    location ^~ /gh/ {
+        satisfy any;
+        include allow-ips.inc;
+        deny all;
+        auth_basic "dev-accel";
+        auth_basic_user_file ${HTPASSWD_FILE};
+
+        limit_req zone=accel_gh burst=20 nodelay;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_max_temp_file_size 0;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_pass http://dev_accel_ghp;
+    }
+
+    location / {
+        default_type text/plain;
+        return 404 "not found\n";
+    }
+}

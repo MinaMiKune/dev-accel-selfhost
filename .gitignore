@@ -1,0 +1,9 @@
+# 运行时产物（勿提交）
+.env
+htpasswd/.htpasswd
+certs/
+data/
+nginx/conf.d/dev-accel.conf
+__pycache__/
+*.pyc
+.DS_Store
