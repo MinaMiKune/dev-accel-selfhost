@@ -275,6 +275,8 @@ docker pull example.com/ghcr/project-zot/zot:v2.1.24-nonroot          # GHCR 显
 
 客户端机器需完成两件事：**Git 走 `/gh/`**、**Docker 走 `/v2/`**。以下配置在每台需要加速的机器上执行（占位符：`<网关地址>` = `https://<域名>`，`<用户名>` / `<口令>` = `.env` 中的 Basic 凭据）。
 
+> **跨平台一键配置（推荐）**：`client/` 目录提供 Linux/macOS（`setup.sh`）、Windows（`setup.ps1`）、Android/Termux（`setup-termux.sh`）三个幂等脚本，自动完成下述全部配置并自检。详见 [client/README.md](client/README.md)；下文为手动配置说明（脚本不可用时的兜底）。
+
 ### 6.1 Git
 
 ```bash
@@ -445,6 +447,11 @@ dev-accel-selfhost/
 ├── nginx/
 │   └── conf.d/
 │       └── dev-accel.conf.template # nginx 边缘模板（占位符渲染）
+├── client/                          # 跨平台客户端一键配置（v1.1+）
+│   ├── README.md                    # 跨平台配置文档（Linux/macOS/Windows/Android）
+│   ├── setup.sh                     # Linux / macOS 客户端配置（幂等 + dry-run + 自检）
+│   ├── setup.ps1                    # Windows 客户端配置（PowerShell，幂等 + DryRun + 自检）
+│   └── setup-termux.sh              # Android / Termux 客户端配置（仅 GitHub 加速）
 └── scripts/
     ├── deploy.sh                    # 一键部署：检查→凭据→证书→渲染→compose up→就绪→冒烟
     └── smoke.sh                     # 14 项冒烟（口令从 .env 读取）
