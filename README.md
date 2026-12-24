@@ -4,6 +4,17 @@
 
 本仓库是**可公开发布的自部署版**：任何人 clone 后按 [§3 部署教程](#3-服务端部署教程) 即可在自己机器上跑起来。
 
+> **版本定位（v1.1 · 公开发布版）**：面向 1–8 人小团队的 GitHub / Docker 稳定加速网关。v1.1 新增**跨平台客户端一键配置**（`client/`：Linux/macOS `setup.sh`、Windows `setup.ps1`、Android/Termux `setup-termux.sh`，幂等 + 演练模式 + 自检）。本仓库不含任何私有配置或敏感信息——真实凭据仅存在于部署者自己的 `.env` / htpasswd 中。
+
+---
+
+## 版本记录
+
+| 版本 | 内容 |
+|---|---|
+| v1.1 | 跨平台客户端一键配置脚本（client/，三系统）+ 文档；服务端功能与 v1.0 一致 |
+| v1.0 | 初始公开版：三服务 compose（nginx + gh-proxy + zot）、一键部署脚本、冒烟、安全加固 |
+
 ---
 
 ## 目录
@@ -97,7 +108,7 @@ vi .env
 DOMAIN=example.com            # 改成你的域名
 BASIC_USER=dev-accel          # Basic 认证用户名
 BASIC_PASS=                   # 留空：deploy.sh 首次运行随机生成并在汇总中打印
-ALLOW_IPS=                    # 可选：免 Basic 的出口 IP，逗号分隔，如 8.163.65.189,1.2.3.4
+ALLOW_IPS=                    # 可选：免 Basic 的出口 IP，逗号分隔，如 203.0.113.10,198.51.100.20
 TLS_MODE=self-signed          # self-signed（默认，自动生成自签名证书）或 letsencrypt（自备证书）
 ```
 
@@ -275,6 +286,8 @@ docker pull example.com/ghcr/project-zot/zot:v2.1.24-nonroot          # GHCR 显
 
 客户端机器需完成两件事：**Git 走 `/gh/`**、**Docker 走 `/v2/`**。以下配置在每台需要加速的机器上执行（占位符：`<网关地址>` = `https://<域名>`，`<用户名>` / `<口令>` = `.env` 中的 Basic 凭据）。
 
+> **跨平台一键配置（推荐）**：`client/` 目录提供 Linux/macOS（`setup.sh`）、Windows（`setup.ps1`）、Android/Termux（`setup-termux.sh`）三个幂等脚本，自动完成下述全部配置并自检。详见 [client/README.md](client/README.md)；下文为手动配置说明（脚本不可用时的兜底）。
+
 ### 6.1 Git
 
 ```bash
@@ -397,6 +410,12 @@ Docker 镜像缓存前缀 {{GATEWAY}}/v2/（Docker Hub 短名透明加速；GHCR
 {{GATEWAY去掉https前缀}}/ghcr/<owner>/<image>:<tag> 显式拉取）。
 
 ## 任务
+**首选（推荐）：跨平台一键脚本**——按本机系统执行（幂等、自带验证清单、支持 --dry-run 演练）：
+- Linux/macOS：`bash client/setup.sh -g {{GATEWAY}} -u {{USERNAME}}`（口令交互输入）
+- Windows：`powershell -ExecutionPolicy Bypass -File client\setup.ps1 -Gateway {{GATEWAY}}`
+- Android/Termux：`bash client/setup-termux.sh -g {{GATEWAY}}`（无 Docker daemon，仅 GitHub 加速）
+脚本执行成功后跳过下面 1–3 步；仅在脚本不可用时按以下手动步骤配置。
+
 ### 1. Git
 a) git config --global url."{{GATEWAY}}/gh/https://github.com/".insteadOf "https://github.com/"
 b) git config --global credential."{{GATEWAY}}".helper "store --file=$HOME/.git-credentials-dev-accel"
@@ -445,6 +464,11 @@ dev-accel-selfhost/
 ├── nginx/
 │   └── conf.d/
 │       └── dev-accel.conf.template # nginx 边缘模板（占位符渲染）
+├── client/                          # 跨平台客户端一键配置（v1.1+）
+│   ├── README.md                    # 跨平台配置文档（Linux/macOS/Windows/Android）
+│   ├── setup.sh                     # Linux / macOS 客户端配置（幂等 + dry-run + 自检）
+│   ├── setup.ps1                    # Windows 客户端配置（PowerShell，幂等 + DryRun + 自检）
+│   └── setup-termux.sh              # Android / Termux 客户端配置（仅 GitHub 加速）
 └── scripts/
     ├── deploy.sh                    # 一键部署：检查→凭据→证书→渲染→compose up→就绪→冒烟
     └── smoke.sh                     # 14 项冒烟（口令从 .env 读取）
